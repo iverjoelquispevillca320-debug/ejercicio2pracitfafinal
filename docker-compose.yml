@@ -1,0 +1,80 @@
+services:
+  mongo:
+    image: mongo:7.0
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: secretpassword123
+      MONGO_INITDB_DATABASE: socialecho
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - socialecho-net
+
+  classifier:
+    build:
+      context: ./classifier_server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      PYTHONUNBUFFERED: "1"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    networks:
+      - socialecho-net
+
+  backend:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      PORT: 4000
+      MONGODB_URI: mongodb://admin:secretpassword123@mongo:27017/socialecho?authSource=admin
+      CLASSIFIER_API_URL: http://classifier:5000/classify
+      SECRET: socialecho_jwt_secret_change_me
+      REFRESH_SECRET: socialecho_refresh_secret_change_me
+      CRYPTO_KEY: socialecho_crypto_key_change_me
+    volumes:
+      - backend_assets:/app/assets
+    depends_on:
+      mongo:
+        condition: service_healthy
+      classifier:
+        condition: service_healthy
+    networks:
+      - socialecho-net
+
+  frontend:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+      args:
+        REACT_APP_API_URL: http://localhost:4000
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - socialecho-net
+
+volumes:
+  mongo_data:
+  backend_assets:
+
+networks:
+  socialecho-net:
+    driver: bridge
